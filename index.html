@@ -35,6 +35,7 @@ section{display:none}section.on{display:block}
 .line{display:flex;justify-content:space-between;gap:1rem;font-variant-numeric:tabular-nums}
 .line small{opacity:.7}
 .dot{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin-right:.45rem}
+.chip{display:inline-block;padding:0 .5rem;margin-right:.4rem;border-radius:9px;font-size:.8rem}
 </style></head><body><main>
 <h1 id="title">Add entry</h1><div id="state"></div>
 <section id="add" class="on">
@@ -65,6 +66,9 @@ const $=id=>document.getElementById(id);
 const CATS=['Meal','Utilities','Transportation','Entertainment','Essentials'];
 const COLORS=['#11734b','#0a84ff','#b10202','#5a3286','#753800'];
 const PAYS=['Banking','Cash','Credit','Grab','TNG','Wise'],DIRS=['Normal','To get back','To pay back'];
+const PAYC=['#b10202','#11734b','#ffe5a0','#d4edbc','#0a53a8','#3d3d3d'],PAYT=['#fff','#fff','#473821','#11734b','#fff','#fff'];
+const chip=p=>{const i=PAYS.indexOf(p);return `<span class="chip" style="background:${PAYC[i]};color:${PAYT[i]}">${esc(p)}</span>`};
+const tint=()=>{const i=PAYS.indexOf($('payment').value);$('payment').style.background=PAYC[i];$('payment').style.color=PAYT[i]};
 const FIELDS=['cost','details','category','date','payment','direction','person','notes'];
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{alert('Could not save on this device')}};
@@ -76,15 +80,15 @@ const options=(id,a)=>$(id).innerHTML=a.map(v=>`<option>${v}</option>`).join('')
 options('category',CATS);options('payment',PAYS);options('direction',DIRS);
 const apply=(list,op)=>{const r=list.filter(e=>e.id!==op.entry.id);if(op.type==='save')r.push(op.entry);return r};
 
-function reset(){editing=null;['cost','details','person','notes'].forEach(f=>$(f).value='');$('date').value=today();$('direction').value='Normal';$('settled').checked=false;$('del').hidden=$('cancel').hidden=true}
+function reset(){editing=null;setTimeout(tint);['cost','details','person','notes'].forEach(f=>$(f).value='');$('date').value=today();$('direction').value='Normal';$('settled').checked=false;$('del').hidden=$('cancel').hidden=true}
 function show(v){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===v));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$('title').textContent={add:editing?'Edit entry':'Add entry',list:'Entries',sum:'Summary',set:'Settings'}[v];scrollTo(0,0)}
-const row=(a,s,b,id='',color='')=>`<div class="row" data-id="${esc(id)}" ${id?'tabindex="0"':''}><span>${color?`<span class="dot" style="background:${color}"></span>`:''}${esc(a)}<small>${esc(s)}</small></span><b>${b}</b></div>`;
+const row=(a,s,b,id='',color='',extra='')=>`<div class="row" data-id="${esc(id)}" ${id?'tabindex="0"':''}><span>${color?`<span class="dot" style="background:${color}"></span>`:''}${esc(a)}<small>${extra}${esc(s)}</small></span><b>${b}</b></div>`;
 
 function render(){
  const month=document.querySelector('.month').value;
  const m=entries.filter(e=>e.date.startsWith(month)).sort((a,b)=>b.date.localeCompare(a.date));
  const waiting=new Set(queue.map(o=>o.entry.id));
- $('items').innerHTML=m.map(e=>row(e.details||e.category,[e.date,e.category,e.payment,e.direction!=='Normal'?e.direction+(e.settled?' (settled)':''):'',e.person,waiting.has(e.id)?'waiting to sync':''].filter(Boolean).join(', '),money(e.cost),e.id,COLORS[CATS.indexOf(e.category)])).join('')||'<p>No entries this month. Tap Add to record one.</p>';
+ $('items').innerHTML=m.map(e=>row(e.details||e.category,[e.date,e.category,e.direction!=='Normal'?e.direction+(e.settled?' (settled)':''):'',e.person,waiting.has(e.id)?'waiting to sync':''].filter(Boolean).join(', '),money(e.cost),e.id,COLORS[CATS.indexOf(e.category)],chip(e.payment))).join('')||'<p>No entries this month. Tap Add to record one.</p>';
  const value=a=>a.reduce((t,e)=>t+Math.round(e.cost*100),0)/100;
  const count=a=>a.length+(a.length===1?' entry':' entries');
  const mine=m.filter(e=>e.direction!=='To get back'),all=value(mine);
@@ -94,12 +98,17 @@ function render(){
  let at=0;
  const slices=CATS.map((c,i)=>{const from=at;at+=all?value(mine.filter(e=>e.category===c))/all*100:0;return `${COLORS[i]} ${from}% ${at}%`}).join(',');
  const card=(t,body)=>`<div class="card"><h2>${t}</h2>${body}</div>`;
- $('totals').innerHTML=m.length?`<div class="card hero">Total spent<strong>${money(all)}</strong>${count(mine)}</div>`
+ const open=entries.filter(e=>e.direction!=='Normal'&&!e.settled).sort((a,b)=>a.date.localeCompare(b.date));
+ const owed=d=>{const a=open.filter(e=>e.direction===d);return row(d,count(a),money(value(a)))};
+ const track=card('Unsettled, all months',owed('To get back')+owed('To pay back')+(open.map(e=>row(e.details||e.category,[e.date,e.direction,e.person].filter(Boolean).join(', '),money(e.cost),e.id,COLORS[CATS.indexOf(e.category)],chip(e.payment))).join('')||'<p>Nothing unsettled.</p>'));
+ const settled=m.filter(e=>e.direction!=='Normal'&&e.settled),pending=m.filter(e=>e.direction!=='Normal'&&!e.settled);
+ $('totals').innerHTML=track+(m.length?`<div class="card hero">Total spent<strong>${money(all)}</strong>${count(mine)}</div>`
+  +card('This month’s status',row('Unsettled',count(pending),money(value(pending)))+row('Settled',count(settled),money(value(settled))))
   +card('By category',(all?`<div class="donut" style="background:conic-gradient(${slices})"></div>`:'')+bars(CATS,'category',COLORS))
-  +card('By payment type',bars(PAYS,'payment',[]))
+  +card('By payment type',bars(PAYS,'payment',PAYC))
   +card('By direction',DIRS.map(d=>{const a=m.filter(e=>e.direction===d);
     return row(d,count(a)+(d==='Normal'?'':', unsettled '+money(value(a.filter(e=>!e.settled)))),money(value(a)))}).join(''))
-  :'<p>No entries this month, so there is nothing to summarise yet.</p>';
+  :'<p>No entries this month, so there is nothing to summarise yet.</p>');
  $('state').textContent=problem||(queue.length?queue.length+' change(s) waiting to sync':'');
 }
 
@@ -127,13 +136,14 @@ $('save').onclick=()=>{
 };
 $('del').onclick=()=>{if(confirm('Delete this entry?')){change('delete',{id:editing});show('list')}};
 $('cancel').onclick=()=>{reset();show('list')};
-$('items').onclick=ev=>{
+$('totals').onclick=$('items').onclick=ev=>{
  const el=ev.target.closest('[data-id]');const e=el&&entries.find(x=>x.id===el.dataset.id);if(!e)return;
- editing=e.id;FIELDS.forEach(f=>$(f).value=e[f]);$('settled').checked=e.settled;$('del').hidden=$('cancel').hidden=false;show('add');
+ editing=e.id;FIELDS.forEach(f=>$(f).value=e[f]);$('settled').checked=e.settled;$('del').hidden=$('cancel').hidden=false;tint();show('add');
 };
-$('items').onkeydown=ev=>{if(ev.key==='Enter')$('items').onclick(ev)};
+$('totals').onkeydown=$('items').onkeydown=ev=>{if(ev.key==='Enter')$('items').onclick(ev)};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{show(b.dataset.v);render()});
 document.querySelectorAll('.month').forEach(i=>{i.value=today().slice(0,7);i.onchange=()=>{document.querySelectorAll('.month').forEach(j=>j.value=i.value);render()}});
+$('payment').onchange=tint;
 $('url').value=load('url','');$('key').value=load('key','');
 $('connect').onclick=()=>{store('url',$('url').value.trim());store('key',$('key').value);sync()};
 addEventListener('online',sync);
