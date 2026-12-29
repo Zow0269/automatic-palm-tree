@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Budget</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#14504a">
+<style>
+:root{--bg:#f3f6f5;--card:#fff;--ink:#132422;--line:#c9d6d3;--main:#14504a;--on:#fff;--warn:#a84b00;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a19;--card:#182725;--ink:#e6efed;--line:#324744;--main:#7fd1c3;--on:#0f1a19;--warn:#ffb066;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1rem 1rem 6rem}
+h1{font-size:1.3rem;margin:.2rem 0}
+#state{color:var(--warn);font-size:.85rem;min-height:1.2em}
+label{display:block;margin:.7rem 0 0;font-size:.9rem}
+input,select,textarea,button{font:inherit;color:inherit;width:100%;padding:.65rem;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+input[type=checkbox]{width:auto;margin-right:.5rem}
+button{cursor:pointer;margin-top:.8rem}
+button.go{background:var(--main);color:var(--on);border:0;font-weight:600}
+#cost{font-size:2rem;font-weight:700;text-align:right}
+.row{display:flex;justify-content:space-between;gap:1rem;padding:.7rem 0;border-bottom:1px solid var(--line)}
+.row b{white-space:nowrap;font-variant-numeric:tabular-nums}
+.row small{display:block;opacity:.7}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line)}
+nav button{margin:0;border:0;border-radius:0;padding:1rem 0}
+nav button.on{color:var(--main);font-weight:700}
+section{display:none}section.on{display:block}
+</style></head><body><main>
+<h1 id="title">Add entry</h1><div id="state"></div>
+<section id="add" class="on">
+<label>Cost<input id="cost" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></label>
+<label>Expense details<input id="details"></label>
+<label>Category<select id="category"></select></label>
+<label>Date<input id="date" type="date"></label>
+<label>Payment type<select id="payment"></select></label>
+<label>Direction<select id="direction"></select></label>
+<label><input id="settled" type="checkbox">Settled</label>
+<label>Person (if any)<input id="person"></label>
+<label>Notes<textarea id="notes" rows="2"></textarea></label>
+<button class="go" id="save">Save entry</button>
+<button id="del" hidden>Delete entry</button>
+<button id="cancel" hidden>Cancel</button>
+</section>
+<section id="list"><label>Month<input type="month" class="month"></label><div id="items"></div></section>
+<section id="sum"><label>Month<input type="month" class="month"></label><div id="totals"></div></section>
+<section id="set">
+<label>Script web app URL<input id="url" type="url"></label>
+<label>Secret key<input id="key" type="password"></label>
+<button class="go" id="connect">Save and sync</button>
+</section>
+</main>
+<nav><button data-v="add" class="on">Add</button><button data-v="list">Entries</button><button data-v="sum">Summary</button><button data-v="set">Settings</button></nav>
+<script>
+const $=id=>document.getElementById(id);
+const CATS=['Meal','Utilities','Transportation','Entertainment','Essentials'];
+const FIELDS=['cost','details','category','date','payment','direction','person','notes'];
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{alert('Could not save on this device')}};
+let entries=load('entries',[]),queue=load('queue',[]),editing=null,busy=false,problem='';
+const today=()=>new Date().toLocaleDateString('en-CA');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money=n=>n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const options=(id,a)=>$(id).innerHTML=a.map(v=>`<option>${v}</option>`).join('');
+options('category',CATS);options('payment',['Banking','Cash','Credit','Grab','TNG','Wise']);options('direction',['Normal','To get back','To pay back']);
+const apply=(list,op)=>{const r=list.filter(e=>e.id!==op.entry.id);if(op.type==='save')r.push(op.entry);return r};
+
+function reset(){editing=null;['cost','details','person','notes'].forEach(f=>$(f).value='');$('date').value=today();$('direction').value='Normal';$('settled').checked=false;$('del').hidden=$('cancel').hidden=true}
+function show(v){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===v));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$('title').textContent={add:editing?'Edit entry':'Add entry',list:'Entries',sum:'Summary',set:'Settings'}[v];scrollTo(0,0)}
+const row=(a,s,b,id='')=>`<div class="row" data-id="${esc(id)}" ${id?'tabindex="0"':''}><span>${esc(a)}<small>${esc(s)}</small></span><b>${b}</b></div>`;
+
+function render(){
+ const month=document.querySelector('.month').value;
+ const m=entries.filter(e=>e.date.startsWith(month)).sort((a,b)=>b.date.localeCompare(a.date));
+ const waiting=new Set(queue.map(o=>o.entry.id));
+ $('items').innerHTML=m.map(e=>row(e.details||e.category,[e.date,e.category,e.payment,e.direction!=='Normal'?e.direction+(e.settled?' (settled)':''):'',e.person,waiting.has(e.id)?'waiting to sync':''].filter(Boolean).join(', '),money(e.cost),e.id)).join('')||'<p>No entries this month. Tap Add to record one.</p>';
+ const sum=a=>money(a.reduce((t,e)=>t+Math.round(e.cost*100),0)/100);
+ const mine=m.filter(e=>e.direction!=='To get back');
+ const line=(n,a)=>row(n,a.length+(a.length===1?' entry':' entries'),sum(a));
+ $('totals').innerHTML=CATS.map(c=>line(c,mine.filter(e=>e.category===c))).join('')+line('Total spent',mine)+['To get back','To pay back'].map(d=>line(d+', unsettled',m.filter(e=>e.direction===d&&!e.settled))).join('');
+ $('state').textContent=problem||(queue.length?queue.length+' change(s) waiting to sync':'');
+}
+
+async function sync(){
+ const url=load('url',''),key=load('key','');
+ if(busy||!url||!navigator.onLine){render();return}
+ busy=true;const sent=queue.length;let ok=false;
+ try{
+  const res=await(await fetch(url,{method:'POST',body:JSON.stringify({key,ops:queue.slice(0,sent)})})).json();
+  if(res.error)throw new Error(res.error);
+  queue=queue.slice(sent);entries=queue.reduce(apply,res.entries);
+  store('queue',queue);store('entries',entries);problem='';ok=true;
+ }catch(err){problem='Sync failed: '+err.message+'. Your changes are kept on this device.'}
+ busy=false;render();
+ if(ok&&queue.length)sync();
+}
+function change(type,entry){const op={type,entry};queue.push(op);entries=apply(entries,op);store('queue',queue);store('entries',entries);reset();render();sync()}
+
+$('save').onclick=()=>{
+ const e={id:editing||crypto.randomUUID(),settled:$('settled').checked};
+ FIELDS.forEach(f=>e[f]=$(f).value);e.cost=Number(e.cost);
+ if(!(e.cost>0)||!e.date){alert('Enter a cost and a date');return}
+ const was=editing;change('save',e);show(was?'list':'add');
+ if(!was)$('state').textContent='Entry saved. '+$('state').textContent;
+};
+$('del').onclick=()=>{if(confirm('Delete this entry?')){change('delete',{id:editing});show('list')}};
+$('cancel').onclick=()=>{reset();show('list')};
+$('items').onclick=ev=>{
+ const el=ev.target.closest('[data-id]');const e=el&&entries.find(x=>x.id===el.dataset.id);if(!e)return;
+ editing=e.id;FIELDS.forEach(f=>$(f).value=e[f]);$('settled').checked=e.settled;$('del').hidden=$('cancel').hidden=false;show('add');
+};
+$('items').onkeydown=ev=>{if(ev.key==='Enter')$('items').onclick(ev)};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{show(b.dataset.v);render()});
+document.querySelectorAll('.month').forEach(i=>{i.value=today().slice(0,7);i.onchange=()=>{document.querySelectorAll('.month').forEach(j=>j.value=i.value);render()}});
+$('url').value=load('url','');$('key').value=load('key','');
+$('connect').onclick=()=>{store('url',$('url').value.trim());store('key',$('key').value);sync()};
+addEventListener('online',sync);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+reset();sync();
+</script></body></html>
