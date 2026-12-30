@@ -36,6 +36,10 @@ section{display:none}section.on{display:block}
 .line small{opacity:.7}
 .dot{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin-right:.45rem}
 .chip{display:inline-block;padding:0 .5rem;margin-right:.4rem;border-radius:9px;font-size:.8rem}
+#fab{position:fixed;right:1rem;bottom:4.5rem;display:flex;flex-direction:column;align-items:flex-end}
+#fab button{width:auto;box-shadow:0 2px 8px #0005;margin-top:.5rem}
+#menu{display:flex;flex-direction:column;align-items:flex-end}#menu[hidden],#menu button[hidden]{display:none}
+#more{width:3.5rem!important;height:3.5rem;border-radius:50%;font-size:1.6rem;padding:0}
 </style></head><body><main>
 <h1 id="title">Add entry</h1><div id="state"></div>
 <section id="add" class="on">
@@ -48,7 +52,6 @@ section{display:none}section.on{display:block}
 <label><input id="settled" type="checkbox">Settled</label>
 <label>Person (if any)<input id="person"></label>
 <label>Notes<textarea id="notes" rows="2"></textarea></label>
-<button class="go" id="save">Save entry</button>
 <button id="del" hidden>Delete entry</button>
 <button id="cancel" hidden>Cancel</button>
 </section>
@@ -57,9 +60,11 @@ section{display:none}section.on{display:block}
 <section id="set">
 <label>Script web app URL<input id="url" type="url"></label>
 <label>Secret key<input id="key" type="password"></label>
-<button class="go" id="connect">Save and sync</button>
+<button class="go" id="connect">Save settings</button>
 </section>
 </main>
+<div id="fab"><div id="menu" hidden><button id="save">Save</button><button id="savesync">Save &amp; sync</button><button id="syncnow">Sync</button></div>
+<button id="more" class="go" aria-label="Save and sync actions" aria-expanded="false">＋</button></div>
 <nav><button data-v="add" class="on">Add</button><button data-v="list">Entries</button><button data-v="sum">Summary</button><button data-v="set">Settings</button></nav>
 <script>
 const $=id=>document.getElementById(id);
@@ -80,8 +85,8 @@ const options=(id,a)=>$(id).innerHTML=a.map(v=>`<option>${v}</option>`).join('')
 options('category',CATS);options('payment',PAYS);options('direction',DIRS);
 const apply=(list,op)=>{const r=list.filter(e=>e.id!==op.entry.id);if(op.type==='save')r.push(op.entry);return r};
 
-function reset(){editing=null;setTimeout(tint);['cost','details','person','notes'].forEach(f=>$(f).value='');$('date').value=today();$('direction').value='Normal';$('settled').checked=false;$('del').hidden=$('cancel').hidden=true}
-function show(v){document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===v));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$('title').textContent={add:editing?'Edit entry':'Add entry',list:'Entries',sum:'Summary',set:'Settings'}[v];scrollTo(0,0)}
+function reset(){store('draft',null);editing=null;setTimeout(tint);['cost','details','person','notes'].forEach(f=>$(f).value='');$('date').value=today();$('direction').value='Normal';$('settled').checked=false;$('del').hidden=$('cancel').hidden=true}
+function show(v){$('save').hidden=$('savesync').hidden=v!=='add';toggle(false);document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===v));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));$('title').textContent={add:editing?'Edit entry':'Add entry',list:'Entries',sum:'Summary',set:'Settings'}[v];scrollTo(0,0)}
 const row=(a,s,b,id='',color='',extra='')=>`<div class="row" data-id="${esc(id)}" ${id?'tabindex="0"':''}><span>${color?`<span class="dot" style="background:${color}"></span>`:''}${esc(a)}<small>${extra}${esc(s)}</small></span><b>${b}</b></div>`;
 
 function render(){
@@ -125,15 +130,23 @@ async function sync(){
  busy=false;render();
  if(ok&&queue.length)sync();
 }
-function change(type,entry){const op={type,entry};queue.push(op);entries=apply(entries,op);store('queue',queue);store('entries',entries);reset();render();sync()}
+function toggle(open){$('menu').hidden=!open;$('more').setAttribute('aria-expanded',open)}
+$('more').onclick=()=>toggle($('menu').hidden);
+function change(type,entry){const op={type,entry};queue.push(op);entries=apply(entries,op);store('queue',queue);store('entries',entries);reset();render()}
 
-$('save').onclick=()=>{
+function save(){
  const e={id:editing||crypto.randomUUID(),settled:$('settled').checked};
  FIELDS.forEach(f=>e[f]=$(f).value);e.cost=Number(e.cost);
- if(!(e.cost>0)||!e.date){alert('Enter a cost and a date');return}
+ if(!(e.cost>0)||!e.date){alert('Enter a cost and a date');return false}
  const was=editing;change('save',e);show(was?'list':'add');
  if(!was)$('state').textContent='Entry saved. '+$('state').textContent;
-};
+ return true;
+}
+$('save').onclick=()=>{save();toggle(false)};
+$('savesync').onclick=()=>{if(save())sync();toggle(false)};
+$('syncnow').onclick=()=>{toggle(false);if(!load('url','')){show('set');return}if(!navigator.onLine){$('state').textContent='You are offline. Saved changes are kept.';return}sync()};
+// keep unsaved typing on this device only
+$('add').oninput=()=>{const d={editing,settled:$('settled').checked};FIELDS.forEach(f=>d[f]=$(f).value);store('draft',d)};
 $('del').onclick=()=>{if(confirm('Delete this entry?')){change('delete',{id:editing});show('list')}};
 $('cancel').onclick=()=>{reset();show('list')};
 $('totals').onclick=$('items').onclick=ev=>{
@@ -146,8 +159,9 @@ document.querySelectorAll('.month').forEach(i=>{i.value=today().slice(0,7);i.onc
 $('payment').onchange=tint;
 $('url').value=load('url','');$('key').value=load('key','');
 $('connect').onclick=()=>{store('url',$('url').value.trim());store('key',$('key').value);sync()};
-addEventListener('online',sync);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
-reset();sync();
+const draft=load('draft',null);
+reset();
+if(draft){store('draft',draft);editing=draft.editing;FIELDS.forEach(f=>$(f).value=draft[f]);$('settled').checked=draft.settled;$('del').hidden=$('cancel').hidden=!editing;tint();show('add')}
+render();
 </script></body></html>
